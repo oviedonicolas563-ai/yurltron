@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="es"><head>
+<!-- Contador de dedos adaptado de github.com/Jacob-Tinoco/Mediapipe_OpenC_Beginners
+MIT License
+
+Copyright (c) 2025 Jacob Tinoco
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JARVIS</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Rajdhani:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
+<style>
+:root{--c:#5ff4ff;--b:#1b8cff}
+*{margin:0;box-sizing:border-box}
+body{overflow:hidden;background:#01060c;color:#cffaff;font:16px Rajdhani,sans-serif}
+canvas,#boot,video{position:fixed;inset:0}
+canvas{z-index:2;pointer-events:none}
+video{width:100%;height:100%;object-fit:cover;scale:-1 1;opacity:.9;filter:brightness(1.1) contrast(1.1) saturate(1.1)}
+#boot{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;background:#01060c;z-index:9;transition:opacity 1s}
+.ring{width:180px;height:180px;border-radius:50%;border:1px solid var(--c);box-shadow:0 0 30px var(--b),inset 0 0 30px var(--b);position:relative;animation:in 2s both}
+.ring:before,.ring:after{content:"";position:absolute;inset:14px;border-radius:50%;border:5px dashed var(--c);animation:spin 6s linear infinite}
+.ring:after{inset:50px;border-width:2px;animation-direction:reverse}
+@keyframes spin{to{rotate:360deg}}@keyframes in{from{scale:0;opacity:0}}
+h1,h2,button{font-family:Orbitron,sans-serif;letter-spacing:.18em;font-weight:400}
+#log{height:110px;text-align:center;color:var(--c)}
+button{background:none;border:1px solid var(--c);color:var(--c);padding:12px 26px;cursor:pointer;visibility:hidden}
+.win{position:fixed;width:250px;padding:12px 16px;background:#06355c55;border:1px solid #5ff4ff88;box-shadow:0 0 20px #1b8cff66,inset 0 0 24px #1b8cff33;backdrop-filter:blur(5px);clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px);animation:in .35s}
+.win h2{font-size:12px;color:var(--c);border-bottom:1px solid #5ff4ff55;padding-bottom:6px;margin-bottom:8px}
+.btn{border:1px solid #5ff4ff66;padding:9px;margin-top:8px;text-align:center}
+.btn.h{background:#5ff4ff33}
+#msg{position:fixed;left:20px;top:16px;color:var(--c);text-shadow:0 0 8px var(--b);max-width:45vw}
+</style></head><body>
+<video id="v" playsinline muted></video><canvas id="cv"></canvas><div id="ui"></div><div id="msg"></div>
+<div id="boot"><div class="ring"></div><h1>J.A.R.V.I.S.</h1><div id="log"></div><button id="go">Activar traje</button></div>
+<script>
+const $=s=>document.querySelector(s),v=$('#v'),cv=$('#cv'),g=cv.getContext('2d'),ui=$('#ui');
+let W,H,hands=[],face=null,zoom=1,prevSpread=0,drag=null,load=0,batt='Sin dato',flash=0,aim=null,dwell={el:null,t:0},ac;
+const resize=()=>{W=cv.width=innerWidth;H=cv.height=innerHeight};onresize=resize;resize();
+const say=t=>$('#msg').textContent=t;
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+
+/* Boot Sequence */
+['Iniciando Mark 85…','Reactor Arc: estable','Sensores ópticos: listos','Protocolos de vuelo: en espera'].forEach((t,i,a)=>setTimeout(()=>{$('#log').innerHTML+=t+'<br>';if(i==a.length-1)$('#go').style.visibility='visible'},500+i*550));
+
+/* Voz de Jarvis */
+function speak(t){say('JARVIS: '+t);speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='es-ES';
+ const vs=speechSynthesis.getVoices().filter(x=>x.lang.startsWith('es'));u.voice=vs.find(x=>/jorge|pablo|diego|alvaro|raul/i.test(x.name))||vs[0]||null;
+ u.pitch=.8;u.rate=1.05;speechSynthesis.speak(u)}
+
+/* Holographic Windows y System Status Panel */
+const DEF={
+ menu:['Menú principal',['estado:Estado del sistema','diag:Diagnóstico','hora:Hora','musica:Música','cara:Registrar mi cara','sensores:Sensores','cerrar:Cerrar todo'].map(s=>{const[c,n]=s.split(':');return`<div class="btn" data-c="${c}">${n}</div>`}).join(''),.08,.2],
+ estado:['Estado del sistema','<div id="st"></div>',.72,.08],
+ diag:['Diagnóstico','Integridad del traje: 98 %<br>Repulsores: en línea<br>Soporte vital: nominal<br><small>Datos simulados</small>',.7,.55],
+ musica:['Música','<div id="song"></div><label class="btn" style="display:block">Elegir canciones (tocar)<input type="file" accept="audio/*" multiple hidden></label><div class="btn" data-c="play">Reproducir / pausa</div><div class="btn" data-c="next">Siguiente</div><div class="btn" data-c="voz">Pausa por voz: sí / no</div>',.05,.45],
+ sensores:['Sensores',['cuarto:Escanear cuarto','que:¿Qué es esto?','qr:Leer código QR','cuerpo:Cuerpo completo','camara:Cambiar cámara'].map(x=>{const[c,n]=x.split(':');return`<div class="btn" data-c="${c}">${n}</div>`}).join(''),.4,.25],
+ info:['Análisis','<div id="inf"></div>',.05,.65],
+ hora:['Hora local','<h1 id="clk"></h1>',.4,.08]};
+function openW(id){if($('#w-'+id))return;const[t,h,x,y]=DEF[id],d=document.createElement('div');d.className='win';d.id='w-'+id;
+ d.innerHTML=`<h2>${t}</h2>${h}`;ui.append(d);place(d,x*W,y*H);d.style.scale=zoom}
+function place(d,x,y){d.style.left=Math.max(0,Math.min(W-d.offsetWidth,x))+'px';d.style.top=Math.max(0,Math.min(H-d.offsetHeight,y))+'px'}
+const closeAll=()=>{ui.innerHTML='';drag=null};
+function setZoom(z){zoom=Math.max(.6,Math.min(1.8,z));ui.querySelectorAll('.win').forEach(d=>d.style.scale=zoom)}
+/* Música */
+const au=new Audio();let songs=[],k=0,intrusos=[],vistos=0,aviso=0;
+function poner(n){if(!songs.length)return speak('Primero elija sus canciones, señor.');k=n%songs.length;au.src=URL.createObjectURL(songs[k]);au.play()}
+const alternar=()=>(porVoz=false)||!au.src?poner(0):au.paused?au.play():au.pause();
+au.onended=()=>poner(k+1);
+ui.onchange=e=>{songs=[...e.target.files];activarVAD();if(songs.length)poner(0)};
+setInterval(()=>{const e=$('#song');if(e)e.textContent=songs.length?(au.paused?'En pausa: ':'Sonando: ')+songs[k].name:'Sin canciones'},500);
+/* Reconocimiento del dueño (inspirado en ageitgey/face_recognition, con face-api) */
+const FA='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/';let dueno=null,quien='',cargaFA;
+try{dueno=JSON.parse(localStorage.getItem('dueno'))}catch(e){}
+const prepararFA=()=>cargaFA??=new Promise((ok,no)=>{const e=document.createElement('script');e.src=FA+'dist/face-api.js';e.onload=ok;e.onerror=no;document.head.append(e)})
+ .then(()=>Promise.all(['tinyFaceDetector','faceLandmark68Net','faceRecognitionNet'].map(n=>faceapi.nets[n].loadFromUri(FA+'model'))));
+const leer=async()=>(await faceapi.detectAllFaces(v,new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptors()).sort((a,b)=>b.detection.box.area-a.detection.box.area)[0];
+async function registrar(){speak('Mire a la cámara, señor. Registrando su rostro.');
+ try{await prepararFA();const r=await leer();if(!r)return speak('No veo su rostro. Intente otra vez.');
+  dueno=Array.from(r.descriptor);try{localStorage.setItem('dueno',JSON.stringify(dueno))}catch(e){}speak('Rostro registrado.')}
+ catch(e){cargaFA=null;speak('No pude cargar el reconocimiento facial.')}}
+function olvidar(){dueno=null;quien='';try{localStorage.removeItem('dueno')}catch(e){}speak('Rostro borrado.')}
+async function vigilar(){try{if(dueno&&v.videoWidth){await prepararFA();const r=await leer();
+  const q=!r?'':faceapi.euclideanDistance(r.descriptor,dueno)<.5?'RECONOCIDO':'NO AUTORIZADO';
+  if(q&&q!=quien&&dueno)speak(q=='RECONOCIDO'?'Bienvenido, señor.':'Alerta. Usuario no autorizado.');if(q&&dueno)quien=q}}catch(e){cargaFA=null}
+ setTimeout(vigilar,3000)}
+vigilar();
+/* Pausa la música al hablar: Silero VAD (snakers4/silero-vad) vía @ricky0123/vad-web */
+let pausaVoz=true,porVoz=false,tmVoz,vad;
+const script=src=>new Promise((ok,no)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=no;document.head.append(e)});
+const seguir=()=>{clearTimeout(tmVoz);if(porVoz)tmVoz=setTimeout(()=>{if(porVoz){porVoz=false;au.play()}},4000)};
+function activarVAD(){return vad??=(async()=>{const J='https://cdn.jsdelivr.net/npm/',O=J+'onnxruntime-web@1.14.0/dist/',V=J+'@ricky0123/vad-web@0.0.22/dist/';
+ await script(O+'ort.js');await script(V+'bundle.min.js');
+ const m=await window.vad.MicVAD.new({model:'legacy',baseAssetPath:V,onnxWASMBasePath:O,onVADMisfire:seguir,onSpeechEnd:seguir,
+  onSpeechStart:()=>{clearTimeout(tmVoz);if(pausaVoz&&!au.paused&&!speechSynthesis.speaking){porVoz=true;au.pause()}}});
+ m.start()})().catch(()=>{vad=null;say('No pude activar la pausa por voz.')})}
+/* Sensores: cuarto (COCO-SSD), QR (jsQR) y cuerpo (MediaPipe Pose) */
+let espejo=true,sc=false,qr=false,cuerpo=false,pose,objetos=[],esqueleto=null,coco,senal={o:null,t:0};
+const COSAS={person:'persona|Es un ser humano.',chair:'silla|Sirve para sentarse. Tiene asiento, respaldo y patas.',couch:'sofá|Sirve para descansar varias personas. Es acolchado.',bed:'cama|Sirve para dormir. Lleva colchón y base.','dining table':'mesa|Sirve para comer o trabajar. Tiene una superficie plana.',tv:'televisor o monitor|Muestra imagen y video en una pantalla.',laptop:'computador portátil|Sirve para trabajar y navegar. Tiene pantalla, teclado y batería.','cell phone':'celular|Sirve para comunicarse, tomar fotos y usar aplicaciones.',keyboard:'teclado|Sirve para escribir en un computador.',mouse:'ratón|Sirve para mover el cursor.',remote:'control remoto|Maneja aparatos a distancia.',book:'libro|Sirve para leer y aprender.',bottle:'botella|Guarda líquidos. Suele tener tapa.',cup:'vaso o taza|Sirve para beber.',bowl:'tazón|Sirve para servir comida.',fork:'tenedor|Sirve para pinchar comida.',spoon:'cuchara|Sirve para comer líquidos.',backpack:'morral|Sirve para cargar cosas en la espalda.',handbag:'bolso|Sirve para llevar objetos personales.',clock:'reloj|Indica la hora.','potted plant':'planta en maceta|Decora y es un ser vivo que necesita luz y agua.',vase:'florero|Sostiene flores o decora.',scissors:'tijeras|Sirven para cortar. Tienen dos hojas.',refrigerator:'nevera|Conserva los alimentos fríos.',microwave:'microondas|Calienta comida.',sink:'lavamanos o lavaplatos|Sirve para lavar.',toothbrush:'cepillo de dientes|Sirve para limpiar los dientes.',cat:'gato|Es un animal doméstico.',dog:'perro|Es un animal doméstico.'};
+const datos=o=>(COSAS[o.class]||o.class+'|No tengo más información de este objeto.').split('|');
+function info(t){openW('info');$('#inf').textContent=t}
+async function preparaCoco(){const N='https://cdn.jsdelivr.net/npm/';return coco??=(async()=>{await script(N+'@tensorflow/tfjs@4.22.0/dist/tf.min.js');await script(N+'@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');return cocoSsd.load()})().catch(e=>{coco=null;throw e})}
+async function mirar(){const m=await preparaCoco(),r=await m.detect(v),W0=v.videoWidth,H0=v.videoHeight,e=Math.max(W/W0,H/H0),ox=(W-W0*e)/2,oy=(H-H0*e)/2;
+ return objetos=r.map(o=>{const[x,y,w,h]=o.bbox;return{class:o.class,x:ox+(espejo?W0-x-w:x)*e,y:oy+y*e,w:w*e,h:h*e}})}
+function decir(o){const[n,d]=datos(o);info(n.toUpperCase()+': '+d);speak(n+'. '+d)}
+async function escanear(que){speak('Escaneando, señor.');try{const l=await mirar();sc=true;
+ if(que){const q=hands[0]?.[8]||[W/2,H/2],o=l.filter(o=>q[0]>o.x&&q[0]<o.x+o.w&&q[1]>o.y&&q[1]<o.y+o.h).sort((a,b)=>a.w*a.h-b.w*b.h)[0];return o?decir(o):speak('No reconozco eso.')}
+ const t=l.length?'Veo: '+[...new Set(l.map(o=>datos(o)[0]))].join(', ')+'.':'No reconozco objetos.';info(t);speak(t)}catch(e){speak('No pude cargar el escáner.')}}
+async function verCuerpo(){cuerpo=!cuerpo;esqueleto=null;if(!cuerpo)return speak('Armadura desactivada.');speak('Activando armadura. Aléjese de la cámara.');
+ try{pose??=await(async()=>{const B='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/',m=await import(B+'vision_bundle.mjs'),f=await m.FilesetResolver.forVisionTasks(B+'wasm');
+  return m.PoseLandmarker.createFromOptions(f,{runningMode:'VIDEO',baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'}})})()}catch(e){cuerpo=false;speak('No pude cargar la armadura.')}}
+async function leerQR(){try{await script('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js');qr=true;speak('Muestre el código.')}catch(e){speak('No pude cargar el lector.')}}
+async function camara(){const f=espejo?'environment':'user';try{v.srcObject.getTracks().forEach(t=>t.stop());v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:f,width:{ideal:1280},height:{ideal:720}}});await v.play();espejo=!espejo;v.style.scale=espejo?'-1 1':'1 1';speak('Cámara cambiada.')}
+ catch(e){v.srcObject=await navigator.mediaDevices.getUserMedia({video:true});await v.play();speak('No pude cambiar de cámara.')}}
+const lienzo=document.createElement('canvas');
+async function sensores(){try{if(sc)await mirar();
+ if(qr&&v.videoWidth){const x=lienzo.getContext('2d');lienzo.width=v.videoWidth;lienzo.height=v.videoHeight;x.drawImage(v,0,0);const d=x.getImageData(0,0,lienzo.width,lienzo.height),r=jsQR(d.data,d.width,d.height);
+  if(r&&r.data){qr=false;info('QR: '+r.data);speak('Código leído. Está en pantalla.')}}}catch(e){}setTimeout(sensores,700)}
+sensores();
+setInterval(()=>{if(cuerpo&&pose&&v.videoWidth){const l=pose.detectForVideo(v,performance.now()).landmarks[0],e=Math.max(W/v.videoWidth,H/v.videoHeight),w=v.videoWidth*e,h=v.videoHeight*e;
+ esqueleto=l?l.map(q=>[(W-w)/2+(espejo?1-q.x:q.x)*w,(H-h)/2+q.y*h,q.visibility]):null}},150);
+function run(c){if(!c)return;if(c=='cuarto')return escanear();if(c=='que')return escanear(true);if(c=='qr')return leerQR();if(c=='cuerpo')return verCuerpo();if(c=='camara')return camara();if(c=='voz'){pausaVoz=!pausaVoz;porVoz=false;if(pausaVoz)activarVAD();return speak('Pausa por voz '+(pausaVoz?'activada.':'desactivada.'))}if(c=='cara')return registrar();if(c=='play')return alternar();if(c=='next')return poner(k+1);if(c=='cerrar'){closeAll();speak('Ventanas cerradas, señor.')}else{openW(c);speak('Abriendo '+DEF[c][0].toLowerCase()+'.')}}
+ui.onclick=e=>{const c=e.target.dataset.c;if(c)run(c)};
+navigator.getBattery?.().then(b=>{const f=()=>batt=Math.round(b.level*100)+' %';f();b.onlevelchange=f});
+setInterval(()=>{const s=$('#st');if(s)s.innerHTML=`CPU (estimada): ${load} %<br>Energía: ${batt}<br>Traje: en línea<br>Manos: ${hands.length} · Rostro: ${face?'fijado':'buscando'}`;
+ const c=$('#clk');if(c)c.textContent=new Date().toLocaleTimeString('es-CO')},500);
+
+/* Comandos de voz */
+function listen(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return say('Este navegador no reconoce voz.');
+ const r=new R();r.lang='es-CO';r.continuous=true;let ok=true;
+ r.onresult=e=>{if(speechSynthesis.speaking)return;const t=e.results[e.results.length-1][0].transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  if(!/[jyh]ar[vb]is/.test(t))return;
+  const move={izquierda:[0,.4],derecha:[1,.4],arriba:[.4,0],abajo:[.4,1],centro:[.4,.35]},m=Object.keys(move).find(k=>t.includes(k));
+  if(/escanea|cuarto/.test(t))escanear();
+  else if(/que es/.test(t))escanear(true);
+  else if(/qr|codigo/.test(t))leerQR();
+  else if(/armadura|cuerpo/.test(t))verCuerpo();
+  else if(/camara/.test(t))camara();
+  else if(/pausa (por|de) voz/.test(t))run('voz');
+  else if(/repulsor|dispara|fuego/.test(t)){flash=1;blast={c:[W/2,H/2],t:performance.now()};boom()}
+  else if(/anterior/.test(t))poner(k+songs.length-1);
+  else if(/olvida|borra/.test(t)&&/cara|rostro/.test(t))olvidar();
+  else if(/registra/.test(t))registrar();
+  else if(/siguiente/.test(t))poner(k+1);
+  else if(/pausa|deten/.test(t)){porVoz=false;au.pause()}
+  else if(/reproduce|continua/.test(t)){if(au.paused)alternar()}
+  else if(/musica/.test(t))run('musica');
+  else if(/cierra|cerrar/.test(t)){sc=qr=false;run('cerrar')}
+  else if(m){const w=ui.lastElementChild;if(w){place(w,move[m][0]*W,move[m][1]*H);speak('Moviendo ventana.')}else speak('No hay ventanas abiertas.')}
+  else if(/acerca|amplia/.test(t)){setZoom(zoom+.2);speak('Acercando.')}
+  else if(/aleja|reduce/.test(t)){setZoom(zoom-.2);speak('Alejando.')}
+  else if(/estado/.test(t))run('estado');else if(/diagnos/.test(t))run('diag');else if(/hora/.test(t))run('hora');else if(/menu/.test(t))run('menu');
+  else speak('A sus órdenes, señor.')};
+ r.onerror=e=>{if(/not-allowed|service/.test(e.error)){ok=false;say('Micrófono no disponible.')}};
+ r.onend=()=>ok&&setTimeout(()=>r.start(),300);r.start()}
+
+/* Gestos */
+function classify(p){const s=dist(p[0],p[9]),ext=[8,12,16,20].map(i=>dist(p[i],p[0])>dist(p[i-2],p[0])*1.12);
+ if(dist(p[4],p[8])<s*.33&&dist(p[8],p[0])>s*1.1)return'pellizco';
+ if(ext.every(x=>x))return'palma';if(!ext.some(x=>x))return'puno';
+ if(ext[0]&&!ext[1]&&!ext[2])return'apuntar';return''}
+let H2=[{},{}];
+function gestures(now){
+ aim=null;let over=null;
+ if(!hands.length)drag=null;
+ hands.forEach((p,i)=>{const h=H2[i],raw=classify(p);
+  if(raw!=h.raw){h.raw=raw;h.n=0}
+  if(++h.n==4&&h.g!=raw){h.g=raw;h.since=now;h.done=h.fired=false;if(raw=='puno'&&ui.children.length)run('cerrar')}
+  const held=now-h.since;
+  if(h.g=='pellizco'){const m=[(p[4][0]+p[8][0])/2,(p[4][1]+p[8][1])/2];
+   if(!drag){const d=[...ui.children].reverse().find(d=>{const r=d.getBoundingClientRect();return m[0]>r.left&&m[0]<r.right&&m[1]>r.top&&m[1]<r.bottom});
+    if(d){ui.append(d);drag={d,i,dx:m[0]-d.offsetLeft,dy:m[1]-d.offsetTop}}}
+   if(drag?.i==i)place(drag.d,m[0]-drag.dx,m[1]-drag.dy)}
+  else if(drag?.i==i)drag=null;
+  if(h.g=='apuntar'){over=document.elementFromPoint(...p[8])?.closest('.btn')}
+  if(hands.length==1&&h.g=='palma'){const c=[p[9][0],p[9][1]];
+   if(held>350&&!h.done){h.done=true;if(!$('#w-menu'))run('menu')}
+   /* Repulsor: mantener la palma abierta */
+   if(!h.fired){arc(c,30+held/40,-1.57,-1.57+Math.min(1,held/1800)*6.28,4);
+    if(held>1800){h.fired=true;flash=1;aim=c;boom()}}}
+ });
+ /* Zoom con dos manos */
+ if(hands.length==2&&H2.every(h=>h.g=='palma'||h.g=='pellizco')&&!drag){const d=dist(hands[0][9],hands[1][9]);if(prevSpread)setZoom(zoom*(1+(d-prevSpread)/prevSpread*.8));prevSpread=d}else prevSpread=0;
+ document.querySelectorAll('.btn.h').forEach(b=>b.classList.remove('h'));
+ if(over){over.classList.add('h');if(dwell.el!=over)dwell={el:over,t:now};
+  const k=(now-dwell.t)/900,p=hands.find((_,i)=>H2[i].g=='apuntar')[8];
+  if(k<1)arc(p,28,0,k*6.28,4);else if(!dwell.done){dwell.done=true;run(over.dataset.c)}}else dwell={el:null}}
+function boom(){const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime;o.type='sawtooth';o.frequency.setValueAtTime(900,t);o.frequency.exponentialRampToValueAtTime(40,t+.6);
+ a.gain.setValueAtTime(.3,t);a.gain.exponentialRampToValueAtTime(.001,t+.7);o.connect(a).connect(ac.destination);o.start();o.stop(t+.7)}
+let blast=null;
+
+/* Nombre del gesto: palma, C, puño, OK, paz, rock, índice y L */
+function nombre(p,pulgar){const t=dist(p[0],p[9]),[i,m,a,n]=[8,12,16,20].map(k=>dist(p[k],p[0])>dist(p[k-2],p[0])*1.12),ab=dist(p[4],p[8]);
+ if(ab<t*.35&&m&&a&&n)return'OK';
+ if(ab>t*.5&&ab<t*1.2&&[8,12,16,20].every(k=>{const r=dist(p[k],p[0])/dist(p[k-2],p[0]);return r>.85&&r<1.12}))return'C';
+ if(i&&m&&a&&n)return'PALMA';if(i&&m&&!a&&!n)return'PAZ';if(i&&n&&!m&&!a)return'ROCK';
+ if(i&&!m&&!a&&!n)return pulgar?'L':'ÍNDICE';
+ return!i&&!m&&!a&&!n?'PUÑO':''}
+
+/* Dibujo del HUD */
+function arc(c,r,a=0,b=6.283,w=1){g.beginPath();g.arc(c[0],c[1],r,a,b);g.lineWidth=w;g.stroke()}
+function line(a,b){g.beginPath();g.moveTo(...a);g.lineTo(...b);g.lineWidth=1;g.stroke()}
+const BONES=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]];
+function draw(now){
+ g.clearRect(0,0,W,H);
+ g.strokeStyle=g.fillStyle='#5ff4ff';g.shadowColor='#1b8cff';g.shadowBlur=14;const t=now/1000;
+ if(face){const top=face[10],chin=face[152],fh=dist(top,chin),c=[(top[0]+chin[0])/2,(top[1]+chin[1])/2];
+  /* Face Tracking Reticle */
+  arc(c,fh*.72);for(let i=0;i<3;i++)arc(c,fh*.82,t+i*2.09,t+i*2.09+.8,2);
+  line([c[0]+fh*.82,c[1]],[c[0]+fh*1.3,c[1]-fh*.3]);g.font='14px Orbitron';g.fillText(quien||'STARK, T.',c[0]+fh*1.3,c[1]-fh*.3-6);
+  /* Arc Reactor */
+  const r=fh*.24,p=[chin[0],Math.min(H-r*2,chin[1]+fh*1.25)],gr=g.createRadialGradient(...p,0,...p,r*1.6);
+  gr.addColorStop(0,'#fff');gr.addColorStop(.3,'#5ff4ffcc');gr.addColorStop(1,'#1b8cff00');g.fillStyle=gr;g.beginPath();g.arc(...p,r*(1.5+Math.sin(t*3)*.1),0,6.283);g.fill();
+  arc(p,r,0,6.283,3);for(let i=0;i<10;i++)arc(p,r*.75,i*.628-t,i*.628-t+.35,r*.2);g.fillStyle='#5ff4ff'}
+ /* Cuarto: cuadros y señalar con el índice */
+ if(sc){g.font='14px Orbitron';objetos.forEach(o=>{g.lineWidth=1;g.strokeRect(o.x,o.y,o.w,o.h);g.fillText(datos(o)[0],o.x+4,o.y+16)});
+  const q=hands.find((_,i)=>H2[i].g=='apuntar')?.[8],o=q&&objetos.filter(o=>q[0]>o.x&&q[0]<o.x+o.w&&q[1]>o.y&&q[1]<o.y+o.h).sort((a,b)=>a.w*a.h-b.w*b.h)[0];
+  if(!o||o.class!=senal.o)senal={o:o?.class,t:now};else if(!senal.ok&&now-senal.t>1200){senal.ok=true;decir(o)}}
+ /* Cuerpo completo */
+ if(cuerpo&&esqueleto)[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]].forEach(([a,b])=>{const A=esqueleto[a],B=esqueleto[b];if(A[2]>.5&&B[2]>.5){g.beginPath();g.moveTo(A[0],A[1]);g.lineTo(B[0],B[1]);g.lineWidth=5;g.stroke();arc(A,9,0,6.283,2)}});
+ /* Alerta de intruso */
+ intrusos.forEach(f=>{const h=dist(f[10],f[152]),c=[(f[10][0]+f[152][0])/2,(f[10][1]+f[152][1])/2];
+  g.save();g.strokeStyle=g.fillStyle=g.shadowColor='#ff3b3b';arc(c,h*.75,0,6.283,3);g.font='16px Orbitron';g.fillText('INTRUSO',c[0]-42,c[1]-h*.85);g.restore()});
+ hands.forEach(p=>{
+  /* Contador de dedos, adaptado de Jacob-Tinoco/Mediapipe_OpenC_Beginners (MIT) */
+  const d=[+(dist(p[4],p[17])>dist(p[3],p[17])),...[8,12,16,20].map(i=>+(p[i][1]<p[i-2][1]))];
+  g.font='16px Orbitron';g.fillText(`DEDOS: ${d.filter(Boolean).length}  [${d.join('')}]`,p[0][0]-70,p[0][1]+32);
+  g.fillText(nombre(p,d[0]),p[0][0]-70,p[0][1]+54);
+  /* Hand Tracking Skeleton */
+  BONES.forEach(f=>f.slice(1).forEach((j,i)=>line(p[f[i]],p[j])));p.forEach(q=>arc(q,3,0,6.283,2));
+  /* Targeting System */
+  const q=p[8];arc(q,16,t*2,t*2+4.5);[[1,0],[-1,0],[0,1],[0,-1]].forEach(([x,y])=>line([q[0]+x*10,q[1]+y*10],[q[0]+x*28,q[1]+y*28]))});
+ /* Voice Waveform */
+ const on=speechSynthesis.speaking;for(let i=0;i<41;i++){const h=on?6+Math.abs(Math.sin(t*9+i*.7)*Math.sin(t*4+i*.3))*46:2;g.fillRect(W/2-164+i*8,H-40-h/2,3,h)}
+ gestures(now);
+ if(aim)blast={c:aim,t:now};
+ if(blast){const k=(now-blast.t)/600;if(k<1){g.globalAlpha=1-k;for(let i=1;i<5;i++)arc(blast.c,k*i*220,0,6.283,8-i);g.globalAlpha=1}else blast=null}
+ if(flash>.02){g.globalAlpha=flash*.6;g.fillStyle='#dffcff';g.fillRect(0,0,W,H);g.globalAlpha=1;flash*=.88}
+ requestAnimationFrame(draw)}
+
+/* Cámara y seguimiento */
+$('#go').onclick=async()=>{ac=new AudioContext();speak('Buenos días, señor. Activando sistemas.');$('#go').style.visibility='hidden';
+ try{
+  v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}}});await v.play();
+  const map=l=>{const s=Math.max(W/v.videoWidth,H/v.videoHeight),w=v.videoWidth*s,h=v.videoHeight*s;return l.map(q=>[(W-w)/2+(espejo?1-q.x:q.x)*w,(H-h)/2+q.y*h])};
+  const url=(n,ver)=>f=>`https://cdn.jsdelivr.net/npm/@mediapipe/${n}@${ver}/${f}`;
+  const hm=new Hands({locateFile:url('hands','0.4.1675469240')});hm.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.6,minTrackingConfidence:.5});
+  hm.onResults(r=>hands=(r.multiHandLandmarks||[]).map(map));await hm.initialize();
+  const fm=new FaceMesh({locateFile:url('face_mesh','0.4.1633559619')});fm.setOptions({maxNumFaces:2,minDetectionConfidence:.5,minTrackingConfidence:.5});
+  fm.onResults(r=>{const c=(r.multiFaceLandmarks||[]).map(map).sort((a,b)=>dist(b[10],b[152])-dist(a[10],a[152]));face=c[0]||null;intrusos=c.slice(1);
+   vistos=intrusos.length?vistos+1:0;if(vistos==5&&Date.now()-aviso>15000){aviso=Date.now();speak('Alerta, señor. Intruso detectado.')}});await fm.initialize();
+  $('#boot').style.opacity=0;setTimeout(()=>$('#boot').remove(),1000);
+  requestAnimationFrame(draw);openW('estado');listen();
+  let n=0;const track=async()=>{const a=performance.now();await hm.send({image:v});if(n++%2==0)await fm.send({image:v});
+   load=Math.min(99,Math.round((performance.now()-a)/.8));requestAnimationFrame(track)};track();
+ }catch(e){$('#log').textContent='No se pudo iniciar: '+e.message+'. Revisa el permiso de cámara y la conexión a internet, y recarga la página.'}};
+</script></body></html>
